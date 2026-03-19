@@ -336,6 +336,10 @@ T *aligned_alloc(
 
 // Device copy enhancement APIs, prepare_for and release_from USM.
 
+// SYCL extension macro definition as required by the SYCL specification.
+// 1 - Initial extension version.
+#define SYCL_EXT_ONEAPI_USM_HOST_PTR_REGISTRATION 1
+
 namespace ext::oneapi::experimental {
 
 __SYCL_EXPORT void prepare_for_device_copy(const void *Ptr, size_t Size,
@@ -349,6 +353,30 @@ __SYCL_EXPORT void release_from_device_copy(const void *Ptr,
 
 __SYCL_EXPORT void release_from_device_copy(const void *Ptr,
                                             const queue &Queue);
+
+__SYCL_EXPORT void *register_host_ptr(void *Ptr, size_t Size,
+                                      const context &Context);
+
+__SYCL_EXPORT void *register_host_ptr(void *Ptr, size_t Size,
+                                      const queue &Queue);
+
+template <typename T>
+T *register_host_ptr(T *Ptr, size_t Count, const context &Context) {
+  return static_cast<T *>(
+      register_host_ptr(static_cast<void *>(Ptr), Count * sizeof(T), Context));
+}
+
+template <typename T>
+T *register_host_ptr(T *Ptr, size_t Count, const queue &Queue) {
+  return static_cast<T *>(
+      register_host_ptr(static_cast<void *>(Ptr), Count * sizeof(T), Queue));
+}
+
+__SYCL_EXPORT void unregister_host_ptr(const void *Ptr,
+                                       const context &Context);
+
+__SYCL_EXPORT void unregister_host_ptr(const void *Ptr,
+                                       const queue &Queue);
 
 __SYCL_EXPORT void *malloc_device(size_t numBytes, const device &syclDevice,
                                   const property_list &propList = {});

@@ -248,6 +248,21 @@ void context_impl::removeAssociatedDeviceGlobal(const void *DeviceGlobalPtr) {
   MAssociatedDeviceGlobals.erase(DeviceGlobalPtr);
 }
 
+void context_impl::addRegisteredHostPtr(const void *Ptr) {
+  std::lock_guard<std::mutex> Lock{MRegisteredHostPtrsMutex};
+  MRegisteredHostPtrs.insert(Ptr);
+}
+
+bool context_impl::isRegisteredHostPtr(const void *Ptr) const {
+  std::lock_guard<std::mutex> Lock{MRegisteredHostPtrsMutex};
+  return MRegisteredHostPtrs.find(Ptr) != MRegisteredHostPtrs.end();
+}
+
+bool context_impl::removeRegisteredHostPtr(const void *Ptr) const {
+  std::lock_guard<std::mutex> Lock{MRegisteredHostPtrsMutex};
+  return MRegisteredHostPtrs.erase(Ptr) > 0;
+}
+
 void context_impl::addDeviceGlobalInitializer(
     ur_program_handle_t Program, devices_range Devs,
     const RTDeviceBinaryImage *BinImage) {

@@ -14,6 +14,7 @@
 #include "common.hpp"
 #include "device.hpp"
 #include <OffloadAPI.h>
+#include <cstdint>
 #include <unified-runtime/ur_api.h>
 #include <unordered_map>
 
@@ -31,14 +32,21 @@ struct ur_context_handle_t_ : RefCounted {
   ur_device_handle_t Device;
   std::unordered_map<void *, alloc_info_t> AllocTypeMap;
 
-  std::optional<alloc_info_t> getAllocType(const void *UsmPtr) {
+  std::optional<std::pair<void *, alloc_info_t>>
+  getAllocEntry(const void *UsmPtr) {
+    const uintptr_t Addr = reinterpret_cast<uintptr_t>(UsmPtr);
     for (auto &pair : AllocTypeMap) {
-      if (UsmPtr >= pair.first &&
-          reinterpret_cast<uintptr_t>(UsmPtr) <
-              reinterpret_cast<uintptr_t>(pair.first) + pair.second.Size) {
-        return pair.second;
+      const uintptr_t BaseAddr = reinterpret_cast<uintptr_t>(pair.first);
+      if (Addr >= BaseAddr && Addr < BaseAddr + pair.second.Size) {
+        return std::make_pair(pair.first, pair.second);
       }
     }
+    return std::nullopt;
+  }
+
+  std::optional<alloc_info_t> getAllocType(const void *UsmPtr) {
+    if (auto Entry = getAllocEntry(UsmPtr))
+      return Entry->second;
     return std::nullopt;
   }
 };

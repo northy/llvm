@@ -217,6 +217,16 @@ void freeInternal(void *Ptr, const context_impl *CtxImpl) {
     return;
   ur_context_handle_t C = CtxImpl->getHandleRef();
   adapter_impl &Adapter = CtxImpl->getAdapter();
+
+  // Pointers imported via register_host_ptr are not owned by UR alloc APIs.
+  // Release registration first, then free the backing host allocation.
+  if (CtxImpl->isRegisteredHostPtr(Ptr)) {
+    Adapter.call<detail::UrApiKind::urUSMReleaseExp>(C, Ptr);
+    CtxImpl->removeRegisteredHostPtr(Ptr);
+    std::free(Ptr);
+    return;
+  }
+
   Adapter.call<detail::UrApiKind::urUSMFree>(C, Ptr);
 }
 
@@ -576,6 +586,46 @@ device get_pointer_device(const void *Ptr, const context &Ctxt) {
 
 // Device copy enhancement APIs, prepare_for and release_from USM.
 
+static void *register_host_usm_ptr(void *Ptr, size_t Size,
+                                   const context &Ctxt) {
+  if (Ptr == nullptr || Size == 0)
+    return nullptr;
+
+  const auto &devices = Ctxt.get_devices();
+  if (!std::any_of(devices.begin(), devices.end(), [&](const auto &device) {
+        return device.has(sycl::aspect::usm_host_allocations);
+      })) {
+    throw sycl::exception(
+        sycl::errc::feature_not_supported,
+        "No device in this context supports USM host allocations!");
+  }
+
+  auto [urCtx, Adapter] = get_ur_handles(Ctxt);
+  ur_result_t Error = Adapter->call_nocheck<detail::UrApiKind::urUSMImportExp>(
+      urCtx, const_cast<void *>(Ptr), Size);
+
+  // Keep error behavior consistent with existing USM malloc APIs.
+  if (Error != UR_RESULT_SUCCESS)
+    return nullptr;
+
+  detail::getSyclObjImpl(Ctxt)->addRegisteredHostPtr(Ptr);
+  return Ptr;
+}
+
+static void unregister_host_usm_ptr(const void *Ptr, const context &Ctxt) {
+  if (Ptr == nullptr)
+    return;
+
+  auto CtxImpl = detail::getSyclObjImpl(Ctxt);
+  if (!CtxImpl->isRegisteredHostPtr(Ptr))
+    return;
+
+  auto [urCtx, Adapter] = get_ur_handles(Ctxt);
+  Adapter->call<detail::UrApiKind::urUSMReleaseExp>(urCtx,
+                                                    const_cast<void *>(Ptr));
+  CtxImpl->removeRegisteredHostPtr(Ptr);
+}
+
 static void prepare_for_usm_device_copy(const void *Ptr, size_t Size,
                                         const context &Ctxt) {
   auto [urCtx, Adapter] = get_ur_handles(Ctxt);
@@ -592,6 +642,22 @@ static void release_from_usm_device_copy(const void *Ptr, const context &Ctxt) {
 }
 
 namespace ext::oneapi::experimental {
+void *register_host_ptr(void *Ptr, size_t Size, const context &Ctxt) {
+  return register_host_usm_ptr(Ptr, Size, Ctxt);
+}
+
+void *register_host_ptr(void *Ptr, size_t Size, const queue &Queue) {
+  return register_host_usm_ptr(Ptr, Size, Queue.get_context());
+}
+
+void unregister_host_ptr(const void *Ptr, const context &Ctxt) {
+  unregister_host_usm_ptr(Ptr, Ctxt);
+}
+
+void unregister_host_ptr(const void *Ptr, const queue &Queue) {
+  unregister_host_usm_ptr(Ptr, Queue.get_context());
+}
+
 void prepare_for_device_copy(const void *Ptr, size_t Size,
                              const context &Ctxt) {
   prepare_for_usm_device_copy(Ptr, Size, Ctxt);

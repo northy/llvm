@@ -12,6 +12,8 @@
 
 #include <gtest/gtest.h>
 
+#include <cstdlib>
+
 namespace {
 using namespace sycl;
 
@@ -23,6 +25,9 @@ struct {
 ur_event_handle_t WAIT = nullptr;
 ur_event_handle_t MEMCPY = nullptr;
 ur_event_handle_t MEMSET = nullptr;
+size_t USMImportExpCalls = 0;
+size_t USMReleaseExpCalls = 0;
+size_t USMFreeCalls = 0;
 
 template <typename T> auto getVal(T obj) {
   return detail::getSyclObjImpl(obj)->getHandle();
@@ -49,6 +54,21 @@ ur_result_t redefinedUSMEnqueueMemFillAfter(void *pParams) {
   auto params = *static_cast<ur_enqueue_usm_fill_params_t *>(pParams);
   // Set MEMSET to the event produced by the original USMEnqueueMemcpy
   MEMSET = **params.pphEvent;
+  return UR_RESULT_SUCCESS;
+}
+
+ur_result_t redefinedUSMImportExpAfter([[maybe_unused]] void *pParams) {
+  ++USMImportExpCalls;
+  return UR_RESULT_SUCCESS;
+}
+
+ur_result_t redefinedUSMReleaseExpAfter([[maybe_unused]] void *pParams) {
+  ++USMReleaseExpCalls;
+  return UR_RESULT_SUCCESS;
+}
+
+ur_result_t redefinedUSMFreeAfter([[maybe_unused]] void *pParams) {
+  ++USMFreeCalls;
   return UR_RESULT_SUCCESS;
 }
 
@@ -87,5 +107,69 @@ TEST(USM, NoOpPreservesDependencyChain) {
   free(Src, Q);
   free(Dst, Q);
   TestContext.Deps.clear();
+}
+
+TEST(USM, RegisteredHostPtrFreeUsesReleaseNotUSMFree) {
+  sycl::unittest::UrMock<> Mock;
+  sycl::platform Plt = sycl::platform();
+  mock::getCallbacks().set_after_callback("urUSMImportExp",
+                                          &redefinedUSMImportExpAfter);
+  mock::getCallbacks().set_after_callback("urUSMReleaseExp",
+                                          &redefinedUSMReleaseExpAfter);
+  mock::getCallbacks().set_after_callback("urUSMFree",
+                                          &redefinedUSMFreeAfter);
+
+  USMImportExpCalls = 0;
+  USMReleaseExpCalls = 0;
+  USMFreeCalls = 0;
+
+  context Ctx{Plt.get_devices()[0]};
+  queue Q{Ctx, default_selector()};
+
+  constexpr size_t Size = 64;
+  auto *Raw = static_cast<std::byte *>(std::malloc(Size));
+  ASSERT_NE(Raw, nullptr);
+
+  auto *RegPtr = sycl::ext::oneapi::experimental::register_host_ptr(
+      Raw, Size, Q.get_context());
+  ASSERT_EQ(RegPtr, Raw);
+  EXPECT_EQ(USMImportExpCalls, 1u);
+
+  sycl::free(RegPtr, Q);
+  EXPECT_EQ(USMReleaseExpCalls, 1u);
+  EXPECT_EQ(USMFreeCalls, 0u);
+}
+
+TEST(USM, RegisteredHostPtrUnregisterReturnsOwnership) {
+  sycl::unittest::UrMock<> Mock;
+  sycl::platform Plt = sycl::platform();
+  mock::getCallbacks().set_after_callback("urUSMImportExp",
+                                          &redefinedUSMImportExpAfter);
+  mock::getCallbacks().set_after_callback("urUSMReleaseExp",
+                                          &redefinedUSMReleaseExpAfter);
+  mock::getCallbacks().set_after_callback("urUSMFree",
+                                          &redefinedUSMFreeAfter);
+
+  USMImportExpCalls = 0;
+  USMReleaseExpCalls = 0;
+  USMFreeCalls = 0;
+
+  context Ctx{Plt.get_devices()[0]};
+  queue Q{Ctx, default_selector()};
+
+  constexpr size_t Size = 64;
+  auto *Raw = static_cast<std::byte *>(std::malloc(Size));
+  ASSERT_NE(Raw, nullptr);
+
+  auto *RegPtr = sycl::ext::oneapi::experimental::register_host_ptr(
+      Raw, Size, Q.get_context());
+  ASSERT_EQ(RegPtr, Raw);
+
+  sycl::ext::oneapi::experimental::unregister_host_ptr(RegPtr, Q.get_context());
+  EXPECT_EQ(USMImportExpCalls, 1u);
+  EXPECT_EQ(USMReleaseExpCalls, 1u);
+  EXPECT_EQ(USMFreeCalls, 0u);
+
+  std::free(Raw);
 }
 } // namespace

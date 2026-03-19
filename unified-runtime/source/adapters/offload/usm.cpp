@@ -57,10 +57,55 @@ UR_APIEXPORT ur_result_t UR_APICALL urUSMFree(ur_context_handle_t hContext,
 }
 
 UR_APIEXPORT ur_result_t UR_APICALL urUSMGetMemAllocInfo(
-    [[maybe_unused]] ur_context_handle_t hContext,
-    [[maybe_unused]] const void *pMem,
-    [[maybe_unused]] ur_usm_alloc_info_t propName,
-    [[maybe_unused]] size_t propSize, [[maybe_unused]] void *pPropValue,
-    [[maybe_unused]] size_t *pPropSizeRet) {
-  return UR_RESULT_ERROR_UNSUPPORTED_FEATURE;
+    ur_context_handle_t hContext, const void *pMem, ur_usm_alloc_info_t propName,
+    size_t propSize, void *pPropValue, size_t *pPropSizeRet) {
+  UrReturnHelper ReturnValue(propSize, pPropValue, pPropSizeRet);
+  auto Entry = hContext->getAllocEntry(pMem);
+  if (!Entry)
+    return UR_RESULT_ERROR_INVALID_VALUE;
+
+  const alloc_info_t &Info = Entry->second;
+
+  switch (propName) {
+  case UR_USM_ALLOC_INFO_TYPE:
+    switch (Info.Type) {
+    case OL_ALLOC_TYPE_HOST:
+      return ReturnValue(UR_USM_TYPE_HOST);
+    case OL_ALLOC_TYPE_DEVICE:
+      return ReturnValue(UR_USM_TYPE_DEVICE);
+    case OL_ALLOC_TYPE_MANAGED:
+      return ReturnValue(UR_USM_TYPE_SHARED);
+    default:
+      return ReturnValue(UR_USM_TYPE_UNKNOWN);
+    }
+  case UR_USM_ALLOC_INFO_BASE_PTR:
+    return ReturnValue(Entry->first);
+  case UR_USM_ALLOC_INFO_SIZE:
+    return ReturnValue(Info.Size);
+  case UR_USM_ALLOC_INFO_DEVICE:
+    return ReturnValue(hContext->Device);
+  default:
+    return UR_RESULT_ERROR_UNSUPPORTED_ENUMERATION;
+  }
+}
+
+UR_APIEXPORT ur_result_t UR_APICALL urUSMImportExp(ur_context_handle_t hContext,
+                                                   void *HostPtr,
+                                                   size_t Size) {
+  UR_ASSERT(hContext, UR_RESULT_ERROR_INVALID_NULL_HANDLE);
+  UR_ASSERT(HostPtr, UR_RESULT_ERROR_INVALID_NULL_POINTER);
+  UR_ASSERT(Size > 0, UR_RESULT_ERROR_INVALID_SIZE);
+
+  hContext->AllocTypeMap.insert_or_assign(
+      HostPtr, alloc_info_t{OL_ALLOC_TYPE_HOST, Size});
+  return UR_RESULT_SUCCESS;
+}
+
+UR_APIEXPORT ur_result_t UR_APICALL urUSMReleaseExp(ur_context_handle_t hContext,
+                                                    void *HostPtr) {
+  UR_ASSERT(hContext, UR_RESULT_ERROR_INVALID_NULL_HANDLE);
+  UR_ASSERT(HostPtr, UR_RESULT_ERROR_INVALID_NULL_POINTER);
+
+  hContext->AllocTypeMap.erase(HostPtr);
+  return UR_RESULT_SUCCESS;
 }

@@ -1,0 +1,174 @@
+= sycl_ext_oneapi_usm_host_ptr_registration
+
+:source-highlighter: coderay
+:coderay-linenums-mode: table
+
+// This section needs to be after the document title.
+:doctype: book
+:toc2:
+:toc: left
+:encoding: utf-8
+:lang: en
+:dpcpp: pass:[DPC++]
+:endnote: &#8212;{nbsp}end{nbsp}note
+
+// Set the default source code type in this document to C++,
+// for syntax highlighting purposes.  This is needed because
+// docbook uses c++ and html5 uses cpp.
+:language: {basebackend@docbook:c++:cpp}
+
+
+== Notice
+
+[%hardbreaks]
+Copyright (C) 2026 Intel Corporation. All rights reserved.
+
+Khronos(R) is a registered trademark and SYCL(TM) and SPIR(TM) are trademarks
+of The Khronos Group Inc. OpenCL(TM) is a trademark of Apple Inc. used by
+permission by Khronos.
+
+
+== Contact
+
+To report problems with this extension, please open a new issue at:
+
+https://github.com/intel/llvm/issues
+
+
+== Dependencies
+
+This extension is written against the SYCL 2020 revision 10 specification.
+All references below to the "core SYCL specification" or to section numbers in
+the SYCL specification refer to that revision.
+
+
+== Status
+
+This is a proposed extension specification, intended to gather community
+feedback.
+Interfaces defined in this specification may not be implemented yet or may be in
+a preliminary state.
+The specification itself may also change in incompatible ways before it is
+finalized.
+*Shipping software products should not rely on APIs defined in this
+specification.*
+
+
+== Overview
+
+This extension adds APIs to register an existing host pointer in a SYCL context
+as a USM host allocation.
+
+Unlike `sycl::malloc_host`, these APIs do not allocate storage.
+Instead, they import pre-existing host memory into the SYCL runtime and unified
+runtime backend so that SYCL USM operations and pointer queries recognize the
+pointer as host USM.
+
+The extension defines ownership transfer semantics:
+
+- `register_host_ptr` transfers ownership to the SYCL runtime.
+- `sycl::free` on a registered pointer unregisters it and frees the host
+  allocation.
+- `unregister_host_ptr` unregisters it and returns ownership to the caller,
+  without freeing the backing allocation.
+
+
+== Specification
+
+=== Feature test macro
+
+This extension provides a feature-test macro as described in the core SYCL
+specification.
+An implementation supporting this extension must predefine the macro
+`SYCL_EXT_ONEAPI_USM_HOST_PTR_REGISTRATION` to one of the values defined in the
+table below.
+Applications can test for the existence of this macro to determine if the
+implementation supports this feature, or applications can test the macro's value
+to determine which of the extension's features the implementation supports.
+
+[%header,cols="1,5"]
+|===
+|Value
+|Description
+
+|1
+|Introduces `register_host_ptr` and `unregister_host_ptr` in
+ `sycl::ext::oneapi::experimental`.
+|===
+
+=== New APIs
+
+This extension adds the following APIs.
+
+[source,c++]
+----
+namespace sycl::ext::oneapi::experimental {
+
+void *register_host_ptr(void *ptr, size_t size, const sycl::context &ctxt);
+void *register_host_ptr(void *ptr, size_t size, const sycl::queue &q);
+
+template <typename T>
+T *register_host_ptr(T *ptr, size_t count, const sycl::context &ctxt);
+
+template <typename T>
+T *register_host_ptr(T *ptr, size_t count, const sycl::queue &q);
+
+void unregister_host_ptr(const void *ptr, const sycl::context &ctxt);
+void unregister_host_ptr(const void *ptr, const sycl::queue &q);
+
+} // namespace sycl::ext::oneapi::experimental
+----
+
+=== Preconditions
+
+- For `register_host_ptr`, `ptr` must be non-null.
+- For `register_host_ptr`, `size` (or `count * sizeof(T)`) must be greater than
+  zero.
+- At least one device in the target context must support
+  `sycl::aspect::usm_host_allocations`.
+- The backing allocation passed to `register_host_ptr` must be compatible with
+  deallocation by `std::free` if the application intends to call `sycl::free`
+  after registration.
+
+=== Effects
+
+- On success, `register_host_ptr` returns `ptr` and makes the pointer visible to
+  SYCL USM pointer queries as host USM.
+- `unregister_host_ptr` removes the pointer from SYCL/UR imported-host tracking.
+- `unregister_host_ptr` never deallocates the backing host memory.
+
+=== Deallocation and ownership semantics
+
+For pointers previously passed to `register_host_ptr` with a matching context:
+
+- `sycl::free(ptr, ctxt)` shall:
+  - unregister the pointer from the backend imported-host state;
+  - release runtime imported-host bookkeeping;
+  - deallocate the backing host memory via `std::free(ptr)`.
+
+- `unregister_host_ptr(ptr, ctxt)` shall:
+  - unregister the pointer from the backend imported-host state;
+  - release runtime imported-host bookkeeping;
+  - not deallocate the backing host memory.
+
+After `unregister_host_ptr`, ownership is returned to the caller.
+
+=== Error handling
+
+`register_host_ptr` returns `nullptr` on backend import failure.
+This matches the no-throw allocation-style behavior of existing USM allocation
+functions that return null pointers on runtime allocation failures.
+
+`register_host_ptr` throws `sycl::exception` with
+`sycl::errc::feature_not_supported` if no device in the context supports
+`sycl::aspect::usm_host_allocations`.
+
+`unregister_host_ptr` is a no-op if `ptr` is null.
+
+=== Backend expectations
+
+To support this extension, a backend should implement imported-host registration
+and release via `urUSMImportExp` and `urUSMReleaseExp`.
+
+A conforming implementation should ensure that imported host pointers can be
+reported as `sycl::usm::alloc::host` by pointer query APIs for the same context.

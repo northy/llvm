@@ -9,7 +9,10 @@
 //===----------------------------------------------------------------------===//
 #pragma once
 
+#include <cstdint>
+#include <optional>
 #include <set>
+#include <unordered_map>
 
 #include "adapter.hpp"
 #include "common.hpp"
@@ -134,4 +137,30 @@ private:
   std::mutex Mutex;
   std::vector<deleter_data> ExtendedDeleters;
   std::set<ur_usm_pool_handle_t> PoolHandles;
+
+public:
+  struct ImportedHostPtrInfo {
+    void *RegisteredBase = nullptr;
+    size_t RegisteredSize = 0;
+    bool NeedsUnregister = false;
+  };
+
+  void setImportedHostPtrInfo(void *OriginalPtr, ImportedHostPtrInfo Info) {
+    std::lock_guard<std::mutex> Guard(Mutex);
+    ImportedHostPtrs.insert_or_assign(OriginalPtr, Info);
+  }
+
+  std::optional<ImportedHostPtrInfo> takeImportedHostPtrInfo(void *OriginalPtr) {
+    std::lock_guard<std::mutex> Guard(Mutex);
+    auto It = ImportedHostPtrs.find(OriginalPtr);
+    if (It == ImportedHostPtrs.end()) {
+      return std::nullopt;
+    }
+    ImportedHostPtrInfo Info = It->second;
+    ImportedHostPtrs.erase(It);
+    return Info;
+  }
+
+private:
+  std::unordered_map<void *, ImportedHostPtrInfo> ImportedHostPtrs;
 };

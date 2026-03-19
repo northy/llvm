@@ -9,6 +9,13 @@
 //===----------------------------------------------------------------------===//
 
 #include <cassert>
+#include <cstdint>
+
+#ifdef _WIN32
+#include <windows.h>
+#else
+#include <unistd.h>
+#endif
 
 #include "adapter.hpp"
 #include "common.hpp"
@@ -270,15 +277,59 @@ urUSMGetMemAllocInfo(ur_context_handle_t hContext, const void *pMem,
   return UR_RESULT_SUCCESS;
 }
 
-UR_APIEXPORT ur_result_t UR_APICALL urUSMImportExp(ur_context_handle_t, void *,
-                                                   size_t Size) {
+UR_APIEXPORT ur_result_t UR_APICALL
+urUSMImportExp(ur_context_handle_t hContext, void *Ptr, size_t Size) {
+  UR_ASSERT(Ptr, UR_RESULT_ERROR_INVALID_NULL_POINTER);
   UR_ASSERT(Size > 0, UR_RESULT_ERROR_INVALID_VALUE);
+
+  auto getHostPageSize = []() {
+#ifdef _WIN32
+    SYSTEM_INFO SysInfo;
+    GetSystemInfo(&SysInfo);
+    return static_cast<size_t>(SysInfo.dwPageSize);
+#else
+    long PageSize = sysconf(_SC_PAGESIZE);
+    return (PageSize > 0) ? static_cast<size_t>(PageSize) : 4096;
+#endif
+  };
+
+  const uintptr_t Addr = reinterpret_cast<uintptr_t>(Ptr);
+  const size_t PageSize = getHostPageSize();
+  const uintptr_t Base = Addr & ~(static_cast<uintptr_t>(PageSize) - 1);
+  const uintptr_t End = Addr + Size;
+  const uintptr_t EndAligned =
+      (End + PageSize - 1) & ~(static_cast<uintptr_t>(PageSize) - 1);
+  void *RegBase = reinterpret_cast<void *>(Base);
+  size_t RegSize = static_cast<size_t>(EndAligned - Base);
+
+  hipError_t Result =
+      hipHostRegister(RegBase, RegSize, hipHostRegisterPortable);
+  bool NeedsUnregister = true;
+  if (Result == hipErrorHostMemoryAlreadyRegistered) {
+    NeedsUnregister = false;
+  } else if (Result != hipSuccess) {
+    return mapErrorUR(Result);
+  }
+
+  hContext->setImportedHostPtrInfo(
+      Ptr, {RegBase, RegSize, NeedsUnregister});
   return UR_RESULT_SUCCESS;
 }
 
-UR_APIEXPORT ur_result_t UR_APICALL urUSMReleaseExp(ur_context_handle_t,
-                                                    void *) {
-  return UR_RESULT_SUCCESS;
+UR_APIEXPORT ur_result_t UR_APICALL
+urUSMReleaseExp(ur_context_handle_t hContext, void *Ptr) {
+  UR_ASSERT(Ptr, UR_RESULT_ERROR_INVALID_NULL_POINTER);
+
+  auto Info = hContext->takeImportedHostPtrInfo(Ptr);
+  if (!Info || !Info->NeedsUnregister) {
+    return UR_RESULT_SUCCESS;
+  }
+
+  hipError_t Result = hipHostUnregister(Info->RegisteredBase);
+  if (Result == hipErrorHostMemoryNotRegistered) {
+    return UR_RESULT_SUCCESS;
+  }
+  return mapErrorUR(Result);
 }
 
 umf_result_t USMMemoryProvider::initialize(ur_context_handle_t Ctx,

@@ -23,6 +23,8 @@
 #include <memory>
 #include <optional>
 #include <set>
+#include <unordered_map>
+#include <unordered_set>
 
 namespace sycl {
 inline namespace _V1 {
@@ -189,6 +191,15 @@ public:
   /// Removes an associated device global from the tracked associates.
   void removeAssociatedDeviceGlobal(const void *DeviceGlobalPtr);
 
+  /// Tracks a host pointer imported as USM for this context.
+  void addRegisteredHostPtr(const void *Ptr);
+
+  /// Returns true if a host pointer was imported as USM for this context.
+  bool isRegisteredHostPtr(const void *Ptr) const;
+
+  /// Removes a host pointer imported as USM for this context.
+  bool removeRegisteredHostPtr(const void *Ptr) const;
+
   /// Adds a device global initializer.
   void addDeviceGlobalInitializer(ur_program_handle_t Program,
                                   devices_range Devs,
@@ -251,6 +262,9 @@ private:
 
   std::set<const void *> MAssociatedDeviceGlobals;
   std::mutex MAssociatedDeviceGlobalsMutex;
+
+  mutable std::unordered_set<const void *> MRegisteredHostPtrs;
+  mutable std::mutex MRegisteredHostPtrsMutex;
 
   struct DeviceGlobalInitializer {
     DeviceGlobalInitializer() = default;

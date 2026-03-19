@@ -695,6 +695,22 @@ UR_APIEXPORT ur_result_t UR_APICALL urUSMGetMemAllocInfo(
     ur_context_handle_t Context, const void *pMem, ur_usm_alloc_info_t propName,
     size_t propSize, void *pPropValue, size_t *pPropSizeRet) {
 
+  if (auto Imported = Context->getImportedHostPtrInfo(pMem)) {
+    UrReturnHelper ReturnValue(propSize, pPropValue, pPropSizeRet);
+    switch (propName) {
+    case UR_USM_ALLOC_INFO_TYPE:
+      return ReturnValue(UR_USM_TYPE_HOST);
+    case UR_USM_ALLOC_INFO_BASE_PTR:
+      return ReturnValue(Imported->first);
+    case UR_USM_ALLOC_INFO_SIZE:
+      return ReturnValue(Imported->second);
+    case UR_USM_ALLOC_INFO_DEVICE:
+      return ReturnValue(Context->Devices[0]);
+    default:
+      return UR_RESULT_ERROR_UNSUPPORTED_ENUMERATION;
+    }
+  }
+
   clGetMemAllocInfoINTEL_fn GetMemAllocInfo = nullptr;
   cl_context CLContext = Context->CLContext;
   UR_RETURN_ON_FAILURE(cl_ext::getExtFuncFromContext<clGetMemAllocInfoINTEL_fn>(
@@ -744,13 +760,22 @@ UR_APIEXPORT ur_result_t UR_APICALL urUSMGetMemAllocInfo(
 UR_APIEXPORT ur_result_t UR_APICALL
 urUSMImportExp([[maybe_unused]] ur_context_handle_t Context,
                [[maybe_unused]] void *HostPtr, [[maybe_unused]] size_t Size) {
-  return UR_RESULT_ERROR_UNSUPPORTED_FEATURE;
+  UR_ASSERT(Context, UR_RESULT_ERROR_INVALID_NULL_HANDLE);
+  UR_ASSERT(HostPtr, UR_RESULT_ERROR_INVALID_NULL_POINTER);
+  UR_ASSERT(Size > 0, UR_RESULT_ERROR_INVALID_SIZE);
+
+  Context->addImportedHostPtr(HostPtr, Size);
+  return UR_RESULT_SUCCESS;
 }
 
 UR_APIEXPORT ur_result_t UR_APICALL
 urUSMReleaseExp([[maybe_unused]] ur_context_handle_t Context,
                 [[maybe_unused]] void *HostPtr) {
-  return UR_RESULT_ERROR_UNSUPPORTED_FEATURE;
+  UR_ASSERT(Context, UR_RESULT_ERROR_INVALID_NULL_HANDLE);
+  UR_ASSERT(HostPtr, UR_RESULT_ERROR_INVALID_NULL_POINTER);
+
+  Context->removeImportedHostPtr(HostPtr);
+  return UR_RESULT_SUCCESS;
 }
 
 UR_APIEXPORT ur_result_t UR_APICALL
